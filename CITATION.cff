@@ -1,0 +1,36 @@
+# Citation File Format 1.2.0 (https://citation-file-format.github.io/).
+cff-version: 1.2.0
+message: "If you use this code or data, please cite the paper given under preferred-citation."
+title: "Entanglement generation in a two-body Schrödinger–Newton model: code and data"
+type: software
+license: MIT
+repository-code: "https://github.com/MarcinPlodzien/Two-body-Schroedinger-Newton-entanglement"
+keywords:
+  - Schrödinger–Newton equation
+  - gravitationally induced entanglement
+  - split-step Fourier method
+  - JAX
+authors: &authors
+  - family-names: "Płodzień"
+    given-names: "Marcin"
+    orcid: "https://orcid.org/0000-0002-0835-1644"
+    affiliation: "Qilimanjaro Quantum Tech, Barcelona, Spain; ICFO-Institut de Ciencies Fotoniques, The Barcelona Institute of Science and Technology, Castelldefels (Barcelona), Spain"
+  - family-names: "Osęka-Lenart"
+    given-names: "Julia"
+    affiliation: "Astronomical Observatory and Doctoral School of Exact and Natural Sciences, Jagiellonian University, Kraków, Poland"
+  - family-names: "Lewenstein"
+    given-names: "Maciej"
+    affiliation: "ICFO-Institut de Ciencies Fotoniques, The Barcelona Institute of Science and Technology, Castelldefels (Barcelona), Spain"
+  - family-names: "Eckstein"
+    given-names: "Michał"
+    affiliation: "Institute of Theoretical Physics, Jagiellonian University, Kraków, Poland"
+preferred-citation:
+  type: article
+  title: "Entanglement generation in a two-body Schrödinger–Newton model"
+  authors: *authors
+  year: 2026
+  url: "https://arxiv.org/abs/2605.06577"
+  identifiers:
+    - type: other
+      value: "arXiv:2605.06577"
+      description: "arXiv preprint"

@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+# Generated outputs are not part of the repository: reproduce_all.sh creates them.
+data/
+figures/
