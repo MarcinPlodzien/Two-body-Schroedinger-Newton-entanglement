@@ -62,6 +62,53 @@ METHOD
   probability has reached the edge of the periodic box. Results are reliable
   only while both are negligible.
 
+DISCRETE EQUATIONS
+------------------
+Grid:  x_i = (i - n/2) dx,  i = 0..n-1,  dx = L/n;  angular wavenumbers
+k_m = 2 pi fftfreq(n, dx)_m (FFT order, k = 0 first). numpy/jax FFT
+conventions: fft has no prefactor, ifft carries 1/n.
+
+Marginals (one weight dx for the integrated particle):
+    rho1_i = dx sum_j |Psi_ij|^2 ,      rho2_j = dx sum_i |Psi_ij|^2 .
+
+Potential on the (n, n) grid, V_ij = V(x_i, x_j):
+    V_ij = - kappa mu1^2 C1_i - kappa mu2^2 C2_j - gamma mu1 mu2 U_eps(d_ij),
+    Ca_i = dx sum_l U_eps(d_il) rhoa_l = ifft( fft(rhoa) * kernel_hat )_i ,
+    kernel_hat = dx * fft( U_eps(min(l, n - l) dx) ) ,
+    d_ij = min(|x_i - x_j|, L - |x_i - x_j|)        (minimum image).
+
+Kinetic propagator, diagonal in Fourier space:
+    K(tau) Psi = ifft2( exp(-i tau [k1^2/(2 mu1) + k2^2/(2 mu2)]) fft2(Psi) ).
+
+One Strang step of size dt:
+    Psi -> K(dt/2) exp(-i V[rho(K(dt/2) Psi)] dt) K(dt/2) Psi ,
+where V is evaluated on the state after the first half step. Because the
+middle factor is a pure phase, rho and hence V do not change across it.
+
+Stationary single-particle profile (imaginary time, then SCF):
+    omega phi = [ -1/(2 mu) d^2/dx^2 - kappa mu^2 (U_eps * |phi|^2) ] phi .
+
+OBSERVABLES (all in `observables`)
+----------------------------------
+Schmidt eigenvalues lambda_k = s_k^2 dx^2 from the singular values s_k of
+the matrix Psi_ij; S_vN = -sum lambda_k ln lambda_k; purity sum lambda_k^2.
+Moments <x1>, <x2>, sqrt(<(x1 - x2)^2>) on the line and on the ring;
+participation ratios 1/(dx sum rho_a^2); the energy functional
+    E = <T1 + T2> - gamma mu1 mu2 <U_eps(x1 - x2)>
+        - (kappa/2) sum_a mu_a^2 int int rho_a(x) U_eps(x - y) rho_a(y) dx dy,
+conserved by the exact dynamics (the factor 1/2 is that of a Hartree
+self-energy); the box diagnostics p_edge, p_wrap. Separately:
+`short_time_coefficient` (C in S_L = C t^2) and `relative_wigner`.
+
+WORKFLOW
+--------
+run_equal_mass.py and run_mass_scan.py build the profiles and initial
+states with this library and call `run_batch`; sn2b_io.py turns the saved
+arrays into tables; plot_*.py and report_numbers.py read the saved data
+(plot_snapshots.py and report_numbers.py --wigner also call
+`relative_wigner`); test_sn2b.py checks this library against independent
+references.
+
 PERFORMANCE
 -----------
 `make_evolver` returns one jit-compiled function that advances a state by a
@@ -141,6 +188,17 @@ def make_grid(n: int, length: float) -> Grid:
     """Grid with n points on [-length/2, length/2) and its FFT wavenumbers.
 
     n should be even, so that x = 0 is a grid point (index n/2).
+
+    Parameters
+    ----------
+    n      : number of grid points per particle.
+    length : box length L (dimensionless units).
+
+    Returns
+    -------
+    Grid with x_i = (i - n//2) L/n and k = 2 pi fftfreq(n, dx), i.e.
+    k_m = 2 pi m / L for m = 0..n/2-1 followed by the negative wavenumbers.
+    The largest |k| is the Nyquist wavenumber pi/dx (at index n/2).
     """
     dx = length / n
     x = (jnp.arange(n) - n // 2) * dx
@@ -152,7 +210,13 @@ def make_grid(n: int, length: float) -> Grid:
 #  2. Interaction kernel
 # =============================================================================
 def soft_kernel(r, eps):
-    """U_eps(r) = 1/sqrt(r^2 + eps^2)."""
+    """U_eps(r) = 1/sqrt(r^2 + eps^2), elementwise.
+
+    `r` is a distance (array of any shape), `eps` the softening length. The
+    kernel is finite at r = 0, where it equals 1/eps, and approaches 1/|r|
+    for |r| >> eps. Periodicity is not handled here: callers pass
+    minimum-image distances.
+    """
     return 1.0 / jnp.sqrt(r**2 + eps**2)
 
 
@@ -166,6 +230,11 @@ def kernel_hat(grid: Grid, eps):
 
         (U_eps * rho)(x_i) = dx sum_j U(x_i - x_j) rho_j
                            = ifft( fft(rho) * kernel_hat )_i .
+
+    The convolution is circular (periodic box), and the distance between
+    x_i and x_j is min(|i - j|, n - |i - j|) dx, the same minimum-image
+    distance used for the pair term. Returns a complex (n,) array; it is
+    real up to round-off because the sampled kernel is even, U_j = U_{n-j}.
     """
     j = jnp.arange(grid.n)
     r = jnp.minimum(j, grid.n - j) * grid.dx      # periodic distance from index 0
@@ -174,19 +243,34 @@ def kernel_hat(grid: Grid, eps):
 
 def convolve(rho, k_hat):
     """(U_eps * rho)(x) on the grid. `k_hat` must come from `kernel_hat`,
-    which already carries the weight dx."""
+    which already carries the weight dx.
+
+    rho   : (n,) real density (or any real function on the grid).
+    k_hat : (n,) output of `kernel_hat` for the same grid and eps.
+    Returns the (n,) real array dx sum_j U_eps(d_ij) rho_j. The imaginary
+    part of the inverse FFT is round-off and is discarded.
+    """
     return jnp.fft.ifft(jnp.fft.fft(rho) * k_hat).real
 
 
 def minimum_image(d, length):
-    """Periodic distance min(|d|, L - |d|) for a coordinate difference d."""
+    """Periodic distance min(|d|, L - |d|) for a coordinate difference d.
+
+    Valid for |d| <= L, which holds for any difference of two grid points
+    in [-L/2, L/2). Elementwise on arrays; the result lies in [0, L/2].
+    """
     d = jnp.abs(d)
     return jnp.minimum(d, length - d)
 
 
 def pair_kernel(grid: Grid, eps):
     """U_eps(x1 - x2) on the (n, n) grid, minimum-image distance.
-    Entry [i, j] is the kernel at x1 = x_i, x2 = x_j."""
+    Entry [i, j] is the kernel at x1 = x_i, x2 = x_j.
+
+    Returns a real symmetric (n, n) array. It carries no quadrature weight:
+    it multiplies Psi pointwise as a potential, and integrals over it take
+    the weight dx^2 at the place of use.
+    """
     d = grid.x[:, None] - grid.x[None, :]
     return soft_kernel(minimum_image(d, grid.length), eps)
 
@@ -200,6 +284,10 @@ def gaussian(grid: Grid, x0, sigma0):
         phi(x) = (2 pi sigma0^2)^(-1/4) exp[-(x - x0)^2 / (4 sigma0^2)].
 
     The prefactor is fixed numerically, so that dx * sum |phi|^2 = 1 exactly.
+
+    x0 : centre, sigma0 : width (standard deviation of |phi|^2).
+    Returns an (n,) complex128 array with zero imaginary part. The Gaussian
+    is not periodised: it should be narrow compared with the box.
     """
     phi = jnp.exp(-((grid.x - x0) ** 2) / (4.0 * sigma0**2))
     return (phi / jnp.sqrt(jnp.sum(phi**2) * grid.dx)).astype(jnp.complex128)
@@ -211,6 +299,10 @@ def translate(phi, shift, grid: Grid):
     Exact for any real shift when phi is resolved by the grid. For a shift
     that is not a multiple of dx the result is the band-limited interpolant;
     an under-resolved profile is then distorted (see `profile_resolution`).
+
+    Implements  phi(x - s) = ifft( fft(phi) exp(-i k s) ).  The shift is
+    periodic: what leaves the box on one side re-enters on the other.
+    phi : (n,) array; shift : real scalar. Returns an (n,) complex array.
     """
     return jnp.fft.ifft(jnp.fft.fft(phi) * jnp.exp(-1j * grid.k * shift))
 
@@ -227,10 +319,17 @@ def sn_residual(phi, grid: Grid, mu, kappa, eps):
     The residual vanishes for an exact stationary state. It is invariant
     under translation only if the translation is exact on the grid, so it is
     also the test of a translated profile.
+
+    phi must be normalised, dx * sum |phi|^2 = 1; omega is then the
+    Rayleigh quotient. The kinetic term is applied spectrally,
+    -d^2/dx^2 -> k^2 in Fourier space.
+    Returns (omega, residual), two real scalars.
     """
+    # Self-consistent potential of phi and the action of H[phi] on phi.
     k_hat = kernel_hat(grid, eps)
     v = -kappa * mu**2 * convolve(jnp.abs(phi) ** 2, k_hat)
     h_phi = jnp.fft.ifft(grid.k**2 / (2.0 * mu) * jnp.fft.fft(phi)) + v * phi
+    # Expectation value and norm of the residual vector, both with weight dx.
     omega = jnp.real(jnp.sum(jnp.conj(phi) * h_phi) * grid.dx)
     residual = jnp.sqrt(jnp.sum(jnp.abs(h_phi - omega * phi) ** 2) * grid.dx)
     return omega, residual
@@ -246,9 +345,13 @@ def profile_resolution(phi, grid: Grid):
                        of grid points across the profile.
     nyquist_ratio    : |phi_hat(k_Nyquist)| / max_k |phi_hat(k)|. A resolved
                        profile has negligible weight at the largest wavenumber.
+
+    phi must be normalised, dx * sum |phi|^2 = 1. Both outputs are real
+    scalars. For a Gaussian of density width sigma, PR = 2 sqrt(pi) sigma.
     """
     rho = jnp.abs(phi) ** 2
     points_per_width = 1.0 / (jnp.sum(rho**2) * grid.dx) / grid.dx
+    # Index n/2 of the unshifted FFT is the Nyquist mode k = -pi/dx.
     phi_hat = jnp.abs(jnp.fft.fft(phi))
     return points_per_width, phi_hat[grid.n // 2] / jnp.max(phi_hat)
 
@@ -291,6 +394,9 @@ def sn_ground_state(grid: Grid, mu, kappa, eps, sigma0=1.0, dtau=0.01,
     Call `profile_resolution` on the result: a profile narrower than a few
     grid points is not a usable initial state, whatever its residual.
     """
+    # Setup: kernel, kinetic spectrum, normalisation with weight dx. All
+    # arguments may be traced (the function is vmapped over mu in
+    # run_mass_scan.py); n_imag and n_scf must be static Python ints.
     dx, n = grid.dx, grid.n
     k_hat = kernel_hat(grid, eps)
     kin = grid.k**2 / (2.0 * mu)                  # kinetic energy per mode
@@ -298,10 +404,23 @@ def sn_ground_state(grid: Grid, mu, kappa, eps, sigma0=1.0, dtau=0.01,
     normalise = lambda f: f / jnp.sqrt(jnp.sum(jnp.abs(f) ** 2) * dx)
 
     def potential(phi):
+        """Self-consistent potential V(x) = -kappa mu^2 (U_eps * |phi|^2)(x).
+
+        phi : (n,) profile, normalised with weight dx. Returns a real (n,)
+        array; the weight dx of the convolution is inside `k_hat`.
+        """
         return -kappa * mu**2 * convolve(jnp.abs(phi) ** 2, k_hat)
 
     # --- Stage 1: imaginary time ---------------------------------------------
     def imag_step(phi, _):
+        """One imaginary-time Strang step, phi -> N K_E V_E K_E phi.
+
+        K_E = exp(-T dtau/2) (applied in Fourier space), V_E = exp(-V dtau)
+        with V from the half-propagated state, N = renormalisation to unit
+        norm. Repeated application filters out every component except the
+        lowest state of the self-consistent Hamiltonian. Signature
+        (carry, x) -> (carry, None) as required by `lax.scan`.
+        """
         phi = jnp.fft.ifft(jnp.fft.fft(phi) * half)
         phi = phi * jnp.exp(-potential(phi) * dtau)
         phi = jnp.fft.ifft(jnp.fft.fft(phi) * half)
@@ -312,9 +431,19 @@ def sn_ground_state(grid: Grid, mu, kappa, eps, sigma0=1.0, dtau=0.01,
 
     # --- Stage 2: self-consistent field --------------------------------------
     # Dense kinetic matrix T = F^{-1} diag(k^2 / 2 mu) F, real and symmetric.
+    # Column c is T applied to the unit vector e_c. Each SCF step costs one
+    # dense eigendecomposition, O(n^3).
     t_matrix = jnp.fft.ifft(kin[:, None] * jnp.fft.fft(jnp.eye(n), axis=0), axis=0).real
 
     def scf_step(phi, _):
+        """One mixed SCF iteration, phi -> N[(1 - m) phi + m chi].
+
+        chi is the lowest eigenvector of the dense matrix H[phi] = T +
+        diag(V[phi]), sign-aligned with phi and normalised with weight dx;
+        m = `mixing`, N = renormalisation. Linear mixing damps the
+        oscillation of a plain fixed-point iteration. phi stays real
+        throughout. Signature (carry, x) -> (carry, None) for `lax.scan`.
+        """
         _, vecs = jnp.linalg.eigh(t_matrix + jnp.diag(potential(phi)))
         new = vecs[:, 0]                                    # lowest eigenvector
         # An eigenvector has arbitrary sign; align it with the current iterate.
@@ -322,6 +451,7 @@ def sn_ground_state(grid: Grid, mu, kappa, eps, sigma0=1.0, dtau=0.01,
         return normalise((1.0 - mixing) * phi + mixing * new), None
 
     phi, _ = lax.scan(scf_step, phi, None, length=n_scf)
+    # Complex dtype, as expected by the two-body code; final quality check.
     phi = phi.astype(jnp.complex128)
     omega, residual = sn_residual(phi, grid, mu, kappa, eps)
     return phi, omega, residual
@@ -350,7 +480,12 @@ def initial_states(phi1, phi2, r0, grid: Grid):
 
     Returns a dict name -> (n, n) complex array, each normalised to
     dx^2 * sum |Psi|^2 = 1.
+
+    phi1, phi2 : (n,) complex arrays; r0 : initial separation of the two
+    components. The normalisation is applied after superposing, so for
+    Psi_II-IV it absorbs the overlap of the left and right components.
     """
+    # Left and right copies of each profile (Fourier shifts by -/+ r0/2).
     l1, r1 = translate(phi1, -r0 / 2, grid), translate(phi1, +r0 / 2, grid)
     l2, r2 = translate(phi2, -r0 / 2, grid), translate(phi2, +r0 / 2, grid)
     # jnp.outer(f, g)[i, j] = f(x_i) g(x_j): first factor is particle 1.
@@ -377,19 +512,35 @@ def schmidt_spectrum(psi, dx):
     Passing Psi itself makes XLA (CPU backend, jax 0.11) assign a column-major
     layout to the state carried through `lax.scan`, and the FFT in the
     propagator then aborts with a layout check failure.
+
+    psi : (n, n) complex array; dx : grid spacing. Returns a real (n,)
+    array (all n Schmidt eigenvalues). The factor dx^2 makes lambda_k the
+    eigenvalues of the reduced density matrix rho_1(x, x') =
+    int Psi(x, y) Psi*(x', y) dy discretised with weight dx, so that
+    sum_k lambda_k = norm.
     """
     return jnp.linalg.svd(psi.T, compute_uv=False) ** 2 * dx**2
 
 
 def entropy(lam):
-    """von Neumann entropy -sum lambda ln lambda, with 0 ln 0 = 0."""
+    """von Neumann entropy -sum lambda ln lambda, with 0 ln 0 = 0.
+
+    lam : real array of Schmidt eigenvalues. Natural logarithm, so a
+    two-mode state with equal weights has S = ln 2. Eigenvalues that are
+    exactly zero (or not positive) contribute nothing. The double
+    `jnp.where` keeps the gradient finite as well as the value.
+    """
     safe = jnp.where(lam > 0.0, lam, 1.0)          # avoids log(0) in the unused branch
     return -jnp.sum(jnp.where(lam > 0.0, lam * jnp.log(safe), 0.0))
 
 
 def marginals(psi, dx):
     """rho1(x1) = int |Psi|^2 dx2  (sum over the second index) and
-    rho2(x2) = int |Psi|^2 dx1  (sum over the first index)."""
+    rho2(x2) = int |Psi|^2 dx1  (sum over the first index).
+
+    psi : (n, n) array; dx : grid spacing. Returns two real (n,) arrays,
+    each normalised to dx * sum rho = norm of psi.
+    """
     rho = jnp.abs(psi) ** 2
     return jnp.sum(rho, axis=1) * dx, jnp.sum(rho, axis=0) * dx
 
@@ -422,7 +573,15 @@ def observables(psi, grid: Grid, phys: Phys):
                   there)
         p_wrap    P(|x1 - x2| > L/2), probability for which the minimum-image
                   distance differs from the plain distance
+
+    psi  : (n, n) complex state, first index particle 1.
+    phys : `Phys` with scalar fields (under `jax.vmap`, one member of a
+           batch).
+    All integrals are Riemann sums with weight dx per particle. The
+    function is pure jax and is called inside the jit-compiled scan of
+    `make_evolver`, so every entry is a traced array there.
     """
+    # Densities and Schmidt spectrum.
     dx, x = grid.dx, grid.x
     rho = jnp.abs(psi) ** 2                                   # joint density
     rho1, rho2 = jnp.sum(rho, axis=1) * dx, jnp.sum(rho, axis=0) * dx
@@ -434,14 +593,18 @@ def observables(psi, grid: Grid, phys: Phys):
     kin = grid.k[:, None] ** 2 / (2 * phys.mu1) + grid.k[None, :] ** 2 / (2 * phys.mu2)
     e_kin = jnp.sum(kin * jnp.abs(psi_hat) ** 2) * dx**2 / grid.n**2
 
+    # Pair energy: expectation of the pointwise potential, weight dx^2.
     e_pair = -phys.gamma * phys.mu1 * phys.mu2 * jnp.sum(
         pair_kernel(grid, phys.eps) * rho) * dx**2
+    # Self energy with the Hartree factor 1/2.
     # `convolve` carries one dx; the outer integral supplies the second.
     k_hat = kernel_hat(grid, phys.eps)
     e_self = -0.5 * phys.kappa * dx * (
         phys.mu1**2 * jnp.sum(rho1 * convolve(rho1, k_hat))
         + phys.mu2**2 * jnp.sum(rho2 * convolve(rho2, k_hat)))
 
+    # Geometry for the moments and the box diagnostics. `separation` is the
+    # plain difference on the line, in (-L, L).
     separation = x[:, None] - x[None, :]                      # x1 - x2 on the grid
     edge = jnp.abs(x) > EDGE_FRACTION * grid.length
     return {
@@ -476,6 +639,10 @@ def short_time_coefficient(phi1, phi2, grid: Grid, phys: Phys):
     given initial state C depends on the pair potential only; kappa does not
     enter. `phi1`, `phi2` are the single-particle factors at their actual
     positions (already translated), each normalised to dx * sum |phi|^2 = 1.
+
+    The double integrals are matrix-vector products with weight dx per
+    particle: <f>_12 = dx^2 rho1^T f rho2. Returns a real scalar (units of
+    1/time^2 with hbar = 1).
     """
     dx = grid.dx
     rho1, rho2 = jnp.abs(phi1) ** 2, jnp.abs(phi2) ** 2
@@ -483,6 +650,7 @@ def short_time_coefficient(phi1, phi2, grid: Grid, phys: Phys):
     mean_2 = v @ rho2 * dx                    # <V>_2 as a function of x1
     mean_1 = rho1 @ v * dx                    # <V>_1 as a function of x2
     mean_12 = rho1 @ v @ rho2 * dx**2
+    # Remove the parts of V that act on one particle only; C = 2 <V_res^2>_12.
     v_res = v - mean_2[:, None] - mean_1[None, :] + mean_12
     return 2.0 * (rho1 @ v_res**2 @ rho2) * dx**2
 
@@ -512,11 +680,32 @@ def make_evolver(grid: Grid, dt: float, steps_per_record: int, n_records: int):
         K(dt/2) [V(dt) K(dt)]^(m-1) V(dt) K(dt/2),     m = steps_per_record,
     which equals m Strang steps  [K(dt/2) V(dt) K(dt/2)]^m  because
     K(dt/2) K(dt/2) = K(dt), and saves one FFT pair per step.
+
+    Parameters
+    ----------
+    grid             : `Grid`, closed over (static under jit).
+    dt               : time step (Python float, static).
+    steps_per_record : Strang steps per recorded time, m >= 1 (static).
+    n_records        : number of recorded times, length of `lax.scan`.
+
+    Structure: `lax.scan` over n_records blocks; each block is a
+    `lax.fori_loop` over m - 1 merged steps plus the closing half step,
+    followed by `observables`. Only `psi0` and `phys` are traced, so one
+    compilation serves every `phys` and, under `jax.vmap`, every batch of
+    the same size.
     """
     if steps_per_record < 1 or n_records < 1:
         raise ValueError("steps_per_record and n_records must be >= 1")
 
     def evolve(psi0, phys: Phys):
+        """Advance psi0 by n_records blocks of steps_per_record Strang steps.
+
+        psi0 : (n, n) complex128 state; phys : `Phys` of scalars.
+        Returns (psi_final, obs): the (n, n) state at time
+        n_records * steps_per_record * dt, and the dict of `observables`
+        stacked along a leading axis of length n_records.
+        """
+        # --- Setup, done once per call: propagators, kernel, pair potential ---
         # Kinetic energy of mode (k1, k2); each particle has its own mass.
         kin = (grid.k[:, None] ** 2 / (2 * phys.mu1)
                + grid.k[None, :] ** 2 / (2 * phys.mu2))
@@ -527,10 +716,24 @@ def make_evolver(grid: Grid, dt: float, steps_per_record: int, n_records: int):
         v_pair = -phys.gamma * phys.mu1 * phys.mu2 * pair_kernel(grid, phys.eps)
 
         def kinetic(psi, propagator):
+            """Exact free propagation: ifft2( propagator * fft2(psi) ).
+
+            `propagator` is k_half or k_full, an (n, n) array of phases
+            exp(-i tau [k1^2/(2 mu1) + k2^2/(2 mu2)]) in FFT order. The 2D
+            FFT transforms both particle coordinates; the 1/n^2 of ifft2
+            makes the pair fft2/ifft2 the identity.
+            """
             return jnp.fft.ifft2(jnp.fft.fft2(psi) * propagator)
 
         def potential(psi):
-            """exp(-i V[rho] dt) Psi with V built from the current marginals."""
+            """exp(-i V[rho] dt) Psi with V built from the current marginals.
+
+            V_ij = -kappa mu1^2 (U_eps * rho1)_i - kappa mu2^2 (U_eps * rho2)_j
+                   - gamma mu1 mu2 U_eps(d_ij).
+            The phase factor leaves |Psi|^2, hence rho1, rho2 and V,
+            unchanged, so this is the exact solution of i dPsi/dt = V[rho] Psi
+            over one step dt.
+            """
             rho1, rho2 = marginals(psi, grid.dx)
             # Self-potential of particle 1 depends on x1 only (broadcast along
             # the second index), that of particle 2 on x2 only.
@@ -540,13 +743,25 @@ def make_evolver(grid: Grid, dt: float, steps_per_record: int, n_records: int):
             return psi * jnp.exp(-1j * (v_self + v_pair) * dt)
 
         def block(psi, _):
+            """m = steps_per_record Strang steps with merged kinetic factors,
+            K(dt/2) [V K(dt)]^(m-1) V K(dt/2), then the observables.
+
+            Signature (carry, x) -> (carry, output) for `lax.scan`; the
+            state returned is a full Strang state (both half steps applied),
+            so the observables refer to time (k + 1) m dt exactly.
+            """
+            # Opening half step of the first Strang step.
             psi = kinetic(psi, k_half)
+            # m - 1 times: potential step, then the two adjacent kinetic half
+            # steps merged into one full step.
             psi = lax.fori_loop(
                 0, steps_per_record - 1,
                 lambda _, p: kinetic(potential(p), k_full), psi)
+            # Last potential step and closing half step.
             psi = kinetic(potential(psi), k_half)
             return psi, observables(psi, grid, phys)
 
+        # n_records blocks; observables are stacked along a new leading axis.
         return lax.scan(block, psi0, None, length=n_records)
 
     return jax.jit(evolve)
@@ -572,7 +787,16 @@ def run_batch(grid: Grid, psi0, phys: Phys, dt, t_max, record_dt=0.1, n_segments
         psi_snap   (B, n_segments+1, n, n) complex64 snapshots
         <name>     (B, R) or (B, R, N_SCHMIDT), one entry per `observables` key
     The whole batch advances inside one vmapped, jit-compiled call per segment.
+
+    Splitting the run into n_segments calls of the same compiled function
+    gives access to the intermediate states for the snapshots; the state
+    is carried from one call to the next unchanged (complex128), so the
+    segmentation does not affect the result. Only the stored snapshots are
+    rounded to complex64. The t = 0 record is evaluated separately with a
+    vmapped `observables`.
     """
+    # Integer step counts; refuse times that are not multiples of dt and
+    # record_dt (relative tolerances absorb floating-point division).
     steps_per_record = int(round(record_dt / dt))
     records_per_segment = int(round(t_max / n_segments / record_dt))
     if abs(steps_per_record * dt - record_dt) > 1e-12 * record_dt:
@@ -593,6 +817,8 @@ def run_batch(grid: Grid, psi0, phys: Phys, dt, t_max, record_dt=0.1, n_segments
             series[key].append(np.asarray(val))
         snaps.append(np.asarray(psi, dtype=np.complex64))
 
+    # Join the t = 0 record and the segments along the time axis (axis 1;
+    # axis 0 is the batch).
     out = {key: np.concatenate(val, axis=1) for key, val in series.items()}
     out["t"] = np.arange(n_segments * records_per_segment + 1) * record_dt
     out["t_snap"] = np.linspace(0.0, t_max, n_segments + 1)
@@ -605,7 +831,12 @@ def run_batch(grid: Grid, psi0, phys: Phys, dt, t_max, record_dt=0.1, n_segments
 # =============================================================================
 def wigner_momentum_grid(grid: Grid):
     """Relative-momentum grid of `relative_wigner`, ascending:
-    p = pi * fftfreq(n, dx), i.e. |p| < pi/(2 dx) with spacing pi/L."""
+    p = pi * fftfreq(n, dx), i.e. |p| < pi/(2 dx) with spacing pi/L.
+
+    The factor pi (not 2 pi) appears because the Wigner transform pairs p
+    with 2 s: exp(-2 i p s). After `fftshift` the array runs from
+    -pi/(2 dx) to pi/(2 dx) - pi/L. Returns a real (n,) array.
+    """
     return jnp.fft.fftshift(jnp.pi * jnp.fft.fftfreq(grid.n, d=grid.dx))
 
 
@@ -642,7 +873,12 @@ def relative_wigner(psi, grid: Grid, mu1, mu2):
     Fourier shift is periodic: the state is moved by up to 2 max(a, b) |s|
     with |s| <= L/2, so it must occupy a small part of the box, otherwise its
     periodic image contributes at the largest |s|.
+
+    psi : (n, n) complex128 state; mu1, mu2 : masses (scalars, may be
+    traced). Cost: n Fourier shifts of the full (n, n) state, i.e. O(n^3
+    log n); `lax.map` evaluates them sequentially to bound the memory.
     """
+    # Index bookkeeping: relative coordinate and shift on the same grid.
     n, dx = grid.n, grid.dx
     a, b = mu2 / (mu1 + mu2), mu1 / (mu1 + mu2)
     i = jnp.arange(n)
@@ -654,11 +890,18 @@ def relative_wigner(psi, grid: Grid, mu1, mu2):
         """f[i, j] = f(x_i, x_j)  ->  d[i, m] = f(x_i, x_i - r_m)."""
         return jnp.take_along_axis(f, col, axis=1)
 
+    # First factor Psi(x1, x1 - r) for all (x1, r); FFT of Psi for the shifts.
     d = to_relative(psi)
     psi_hat = jnp.fft.fft2(psi)
 
     def one_s(m_s):
-        """rho_rel(r + s, r - s) for all r, at s = m_s * dx."""
+        """rho_rel(r + s, r - s) for all r, at s = m_s * dx.
+
+        m_s : integer shift index in [-n/2, n/2). Returns a complex (n,)
+        array indexed like r. Second factor: Psi shifted by (2 a s,
+        (a - b) s), mapped to (x1, x1 - r - ...) coordinates; first factor:
+        `d` with the separation index moved by m_s; then the dx1 integral.
+        """
         s = m_s * dx
         # f(x1 - u, x2 - v) has Fourier phase exp(-i k1 u - i k2 v).
         phase = jnp.exp(-1j * (grid.k[:, None] * 2 * a * s
@@ -669,6 +912,7 @@ def relative_wigner(psi, grid: Grid, mu1, mu2):
         first = jnp.roll(d, -m_s, axis=1)
         return dx * jnp.sum(first * jnp.conj(shifted), axis=0)   # int dx1
 
+    # rho_rel(r + s, r - s) on the full (r, s) grid, s ascending in columns.
     g = lax.map(one_s, signed).T              # g[i_r, i_s]
     # Fourier transform over s. `ifftshift` moves s = 0 to index 0, so the
     # FFT kernel exp(-2 pi i k m / n) equals exp(-2 i p_k s_m) with
@@ -680,5 +924,10 @@ def relative_wigner(psi, grid: Grid, mu1, mu2):
 
 def make_wigner(grid: Grid):
     """jit-compiled `relative_wigner` for a fixed grid:
-    r, p, w = make_wigner(grid)(psi, mu1, mu2)."""
+    r, p, w = make_wigner(grid)(psi, mu1, mu2).
+
+    The grid is closed over (static); psi, mu1, mu2 are traced, so one
+    compilation serves all states and masses on that grid. Reuse the
+    returned function across snapshots to avoid recompilation.
+    """
     return jax.jit(lambda psi, mu1, mu2: relative_wigner(psi, grid, mu1, mu2))

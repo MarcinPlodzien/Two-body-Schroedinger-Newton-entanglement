@@ -29,6 +29,10 @@ OUTPUT
 ------
 figures/<out>.pdf (default fig_mass_asymmetry.pdf).
 
+The script refuses the input if the first file is not a Gaussian scan, the
+second not a stationary-profile scan, or if the two differ in any parameter
+other than the profile and the tag.
+
 REQUIREMENTS
 ------------
 plotstyle.py in the same directory, numpy, matplotlib.
@@ -44,6 +48,13 @@ import plotstyle
 
 
 def main():
+    """Check the two mass-scan files for consistency and draw the figure.
+
+    Maps (a)-(d) use pcolormesh with nearest shading, so each cell is
+    centred on its recorded time and mass ratio. Panel (e) is the maximum
+    over the recorded times of each row of svn.
+    """
+    # --- options and data ---------------------------------------------------------
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("gaussian", help="mass-scan file with Gaussian profiles")
     ap.add_argument("soliton", help="mass-scan file with stationary SN profiles")
@@ -64,6 +75,7 @@ def main():
         raise SystemExit(f"the two scans differ in {differing}")
     t, mu = gauss["t"], gauss["mu1"]
 
+    # --- layout: 2 x 2 maps on the left, panel (e) spanning the right column ---
     fig = plt.figure(figsize=(16.5, 7.2))
     gs = fig.add_gridspec(2, 3, width_ratios=[1, 1, 1.05], hspace=0.12, wspace=0.42)
     pr_max = max(gauss["pr2"].max(), sol["pr2"].max())      # common colour scales

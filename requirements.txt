@@ -1,4 +1,5 @@
-# Versions with which every result of the paper was produced (Python 3.13).
+# Versions of the main production runs (Python 3.13). The later convergence checks
+# used Python 3.14 with jax 0.12.1 and give the same results (see the provenance in each data file).
 jax[cpu]==0.11.0
 numpy==2.1.3
 pandas==2.2.3

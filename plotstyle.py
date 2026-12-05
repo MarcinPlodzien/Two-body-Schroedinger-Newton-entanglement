@@ -23,6 +23,12 @@ The palette is Paul Tol's "muted" scheme, distinguishable under the common
 forms of colour blindness. The non-interactive Agg backend is selected, so the
 scripts run without a display.
 
+WORKFLOW
+--------
+Imported by every plot_*.py script. Those scripts import matplotlib.pyplot
+before this module; matplotlib (version 3 and later) still accepts the
+switch to Agg at that point because no figure exists yet.
+
 REQUIREMENTS
 ------------
 matplotlib.
@@ -54,7 +60,13 @@ MODE_COLOR = ("#332288", "#CC6677", "#117733")     # Schmidt modes k = 1, 2, 3
 
 
 def apply():
-    """Set fonts, line widths and save options for publication figures."""
+    """Set fonts, line widths and save options for publication figures.
+
+    Updates matplotlib.rcParams globally: serif text with Computer Modern
+    mathtext, ticks inside the axes, and savefig with a tight bounding box
+    at 300 dpi (affects rasterised parts only; the PDFs are vector output).
+    Call once before creating a figure. Returns None.
+    """
     plt.rcParams.update({
         "font.size": 15, "axes.labelsize": 17, "axes.titlesize": 15,
         "xtick.labelsize": 14, "ytick.labelsize": 14, "legend.fontsize": 13,
@@ -67,6 +79,11 @@ def apply():
 
 def pixel_extent(axis_values):
     """[first - h/2, last + h/2] for a uniform axis: the outer edges of the
-    first and last pixel, as `imshow(extent=...)` expects."""
+    first and last pixel, as `imshow(extent=...)` expects.
+
+    axis_values : 1D array of equally spaced pixel centres, ascending, with
+    spacing h. Returns a list of two floats; concatenate two such lists to
+    form the four-element extent of a 2D image.
+    """
     h = axis_values[1] - axis_values[0]
     return [axis_values[0] - h / 2, axis_values[-1] + h / 2]

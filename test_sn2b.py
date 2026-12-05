@@ -24,6 +24,26 @@ norm, isospectrality, analytic Wigner function) use tolerances between 1e-10
 and 1e-12, a few orders above round-off. Checks that carry a discretisation
 error state where the tolerance comes from next to the check.
 
+LIST OF CHECKS
+--------------
+1   FFT convolution against the direct minimum-image Riemann sum
+2   24 Strang steps and all observables against a dense numpy reference
+    (unequal masses, complex entangled state)
+2b  line and ring separation, p_wrap, for two packets at opposite edges
+2c  short-time growth of the linear entropy against short_time_coefficient
+3   stationary SN profile: residual, norm, resolution, translation,
+    stationarity in real time
+4   initial states: norm, positions, entropy against the analytic value
+5   norm conservation, second-order energy drift, Schmidt spectrum
+    unchanged at gamma = 0
+6   second order of the integrator from S_vN at three time steps
+7   relative Wigner function against analytic and direct formulas
+8   vmap batch and run_batch time bookkeeping against a single run
+
+WORKFLOW
+--------
+Step 0 of reproduce_all.sh. Writes no files.
+
 REQUIREMENTS
 ------------
 sn2b.py in the same directory, jax, numpy. Runs on the CPU in under a minute.
@@ -41,7 +61,12 @@ FAILED = []
 
 
 def check(name, value, tol):
-    """Print one check and remember it if |value| >= tol."""
+    """Print one check and remember it if |value| >= tol.
+
+    name : description printed with the result; value : measured deviation
+    (signed or absolute); tol : tolerance. A NaN value fails, because
+    abs(NaN) < tol is False. Failed names are collected in FAILED.
+    """
     ok = bool(abs(value) < tol)
     print(f"  [{'ok' if ok else 'FAIL'}] {name}: {value:.3e} (tol {tol:.0e})")
     if not ok:
@@ -54,7 +79,13 @@ def check(name, value, tol):
 def reference_setup(n, length, mu1, mu2, eps, dt):
     """Dense operators on the grid: minimum-image kernel matrix U[i, j] and
     the kinetic half-step matrices of both particles, built from explicit
-    plane waves instead of the FFT."""
+    plane waves instead of the FFT.
+
+    The plane-wave matrix P[i, m] = exp(i x_i k_m)/sqrt(n) is unitary, so a
+    function f(k) of the momentum becomes the dense matrix P diag(f) P^H.
+    Returns x, dx, U (n, n), the kinetic matrices T1, T2 and the half-step
+    propagators K1 = exp(-i T1 dt/2), K2 = exp(-i T2 dt/2).
+    """
     dx = length / n
     x = (np.arange(n) - n // 2) * dx
     k = 2.0 * np.pi * np.fft.fftfreq(n, d=dx)
@@ -69,7 +100,11 @@ def reference_setup(n, length, mu1, mu2, eps, dt):
 
 
 def reference_step(psi, dx, u, k1, k2, mu1, mu2, kappa, gamma, dt):
-    """One Strang step, written out without merging and without FFTs."""
+    """One Strang step, written out without merging and without FFTs.
+
+    Psi -> K1 Psi K2^T acts with K1 on the first index (particle 1) and K2
+    on the second. The convolutions are explicit sums dx * U @ rho.
+    """
     psi = k1 @ psi @ k2.T                                       # kinetic half step
     rho = np.abs(psi) ** 2
     rho1, rho2 = rho.sum(axis=1) * dx, rho.sum(axis=0) * dx
@@ -81,7 +116,13 @@ def reference_step(psi, dx, u, k1, k2, mu1, mu2, kappa, gamma, dt):
 
 
 def reference_observables(psi, x, dx, u, t1, t2, length, mu1, mu2, kappa, gamma):
-    """Observables from their definitions, with dense matrices."""
+    """Observables from their definitions, with dense matrices.
+
+    The Schmidt eigenvalues are obtained as eigenvalues of the reduced
+    density matrix dx^2 Psi Psi^H (not by SVD), and the kinetic energy from
+    the dense matrices T1, T2 (not by FFT). Eigenvalues below 1e-300 are
+    dropped before the entropy is taken.
+    """
     rho = np.abs(psi) ** 2
     rho1, rho2 = rho.sum(axis=1) * dx, rho.sum(axis=0) * dx
     lam = np.linalg.eigvalsh(psi @ psi.conj().T * dx**2)[::-1]  # reduced density matrix
@@ -351,6 +392,7 @@ def test_batching():
     check("t = 0 record of S_vN", float(out["svn"][1, 0]), 1e-10)
 
 
+# Run every test in order, then report; exit status 1 if any check failed.
 if __name__ == "__main__":
     t0 = time.time()
     for test in (test_convolution, test_reference_propagator, test_separation_definitions, test_short_time_growth,

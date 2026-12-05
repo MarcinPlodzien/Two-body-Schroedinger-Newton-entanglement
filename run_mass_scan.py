@@ -45,8 +45,8 @@ times, n grid points:
 
     mu1          (M,)          mass ratios mu1/mu2
     t            (R,)          recorded times, spacing --record-dt
-    svn, purity, x1, x2, d_rel, pr1, pr2, norm, e_kin, e_pair, e_self,
-    energy, p_edge, p_wrap
+    svn, purity, x1, x2, d_rel, d_rel_ring, pr1, pr2, norm, e_kin, e_pair,
+    e_self, energy, p_edge, p_wrap
                  (M, R)        observables, defined in sn2b.observables;
                                pr2 is the participation ratio of the light particle
     schmidt      (M, R, 6)     six largest Schmidt eigenvalues
@@ -54,7 +54,9 @@ times, n grid points:
     phi1         (M, n)        profile of particle 1 for each mass, centred at 0
     phi2         (n,)          profile of particle 2
     points_per_width, translated_residual
-                 (M,)          resolution diagnostics of phi1 (see above)
+                 (M,)          resolution diagnostics of phi1 (see above);
+                               for Gaussians the residual is NaN and the
+                               width is that of the common Gaussian
     params       (P, 2)        command-line parameters as (name, value) strings
     provenance   (Q, 2)        date, command line and library versions
 
@@ -65,6 +67,22 @@ Wavefunction snapshots at t = 0, tmax/4, ..., tmax for the mass ratios of
 The same stem also gets two CSV tables written by sn2b_io.py (columns
 documented there): <stem>_timeseries.csv, one row per run and time, and
 <stem>_summary.csv, one row per run.
+
+ALGORITHM
+---------
+1. Mass ratios mu1 = linspace(ratio-min, ratio-max, n-ratios), mu2 = 1.
+2. Profiles: for Gaussians the same Gaussian for every mass (the width does
+   not depend on the mass); for stationary profiles sn2b.sn_ground_state
+   vmapped over mu1 and jit-compiled, plus one call at mass 1 for phi_2.
+3. Initial states Psi_I for every mass ratio (vmapped
+   sn2b.initial_states), evolved together by sn2b.run_batch.
+4. Snapshots are kept for the stored mass ratios nearest to
+   --snapshot-ratios; arrays, snapshots and CSV tables are saved.
+
+WORKFLOW
+--------
+Called by reproduce_all.sh (step 4) and test_pipeline.sh. The output is
+read by plot_mass_asymmetry.py, plot_snapshots.py and report_numbers.py.
 
 REQUIREMENTS
 ------------
@@ -84,6 +102,14 @@ from sn2b import jax, jnp
 
 
 def parse_arguments():
+    """Command-line options of the mass scan; see --help for the list.
+
+    Returns the argparse Namespace. Every option except --overwrite is
+    stored in the output as `params`. Defaults: ratios 1 to 4 in 31 steps,
+    snapshots at ratios 1, 2, 4, n = 512, L = 80, dt = 0.01, tmax = 40,
+    record-dt = 0.2, eps = 0.2, kappa = gamma = 1, r0 = 6, sigma0 = 1.
+    --profile has no default.
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--profile", choices=("gaussian", "soliton"), required=True)
     ap.add_argument("--ratio-min", type=float, default=1.0, help="smallest mu1/mu2 (>= 1)")
@@ -107,6 +133,13 @@ def parse_arguments():
 
 
 def main():
+    """Run the mass scan, save the data and print a summary.
+
+    See the module header for the algorithm and the output files. Exits
+    with a message if the ratios are not 1 <= ratio-min <= ratio-max (the
+    light particle must be particle 2) or if the output file exists.
+    """
+    # --- options, grid, output name, mass ratios ----------------------------------
     a = parse_arguments()
     if not 1.0 <= a.ratio_min <= a.ratio_max:
         raise SystemExit("need 1 <= ratio-min <= ratio-max: particle 2 is the light particle (pr2 is its width)")
@@ -126,6 +159,7 @@ def main():
         points = np.full(a.n_ratios, float(sn2b.profile_resolution(phi2, grid)[0]))
         translated_residual = np.full(a.n_ratios, np.nan)       # not a stationary state
     else:
+        # Stationary profile for every mu1 in one compiled, vmapped call.
         ground = jax.jit(jax.vmap(lambda mu: sn2b.sn_ground_state(grid, mu, a.kappa, a.eps, a.sigma0)))
         phi1, _, residual = ground(mu1)
         phi2 = sn2b.sn_ground_state(grid, 1.0, a.kappa, a.eps, a.sigma0)[0]
@@ -138,6 +172,7 @@ def main():
             print(f"  mu1/mu2 = {float(mu1[b]):.2f}: {points[b]:5.1f} grid points per width, "
                   f"residual after translation {translated_residual[b]:.1e}")
 
+    # --- localized product for every mass ratio; Phys of (M,) arrays ---------
     psi0 = jax.vmap(lambda p1: sn2b.initial_states(p1, phi2, a.r0, grid)["product"])(phi1)
     phys = sn2b.Phys(mu1, ones, a.kappa * ones, a.gamma * ones, a.eps * ones)
 
@@ -147,12 +182,14 @@ def main():
     print(f"evolved {a.n_ratios} mass ratios to t = {a.tmax} in {time.time() - t0:.0f} s")
 
     # Keep wavefunction snapshots only for the requested ratios (nearest grid value).
+    # Requests that map to the same stored ratio give one entry (set).
     keep = sorted({int(np.argmin(np.abs(np.asarray(mu1) - r))) for r in a.snapshot_ratios})
     psi_snap, t_snap = out.pop("psi_snap")[keep], out.pop("t_snap")
     snapshot_labels = [(a.profile, "product", float(mu1[i]), 1.0) for i in keep]
 
     # --- save -------------------------------------------------------------------
     os.makedirs("data", exist_ok=True)
+    # All options as sorted (name, value) strings, --overwrite left out.
     params = np.array(sorted((k, str(v)) for k, v in vars(a).items() if k != "overwrite"), dtype=str)
     sn2b_io.save_snapshots(path[:-4], psi_snap, t_snap, np.asarray(grid.x), snapshot_labels, params)
     np.savez_compressed(path, **out, x=np.asarray(grid.x), mu1=np.asarray(mu1),
@@ -164,6 +201,7 @@ def main():
     sn2b_io.save_frames(path)
 
     # --- summary ----------------------------------------------------------------
+    # Conservation and box diagnostics over all runs, then about six ratios.
     e = out["energy"]
     print(f"max |norm - 1| = {np.max(np.abs(out['norm'] - 1)):.1e}, "
           f"max relative energy drift = {np.max(np.abs(e - e[:, :1]) / np.abs(e[:, :1])):.1e}, "

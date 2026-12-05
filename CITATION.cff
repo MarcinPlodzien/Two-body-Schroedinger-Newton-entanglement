@@ -1,7 +1,7 @@
 # Citation File Format 1.2.0 (https://citation-file-format.github.io/).
 cff-version: 1.2.0
-message: "If you use this code or data, please cite the paper given under preferred-citation."
-title: "Entanglement generation in a two-body Schrödinger–Newton model: code and data"
+message: "If you use this code, please cite the paper given under preferred-citation."
+title: "Entanglement generation in a two-body Schrödinger–Newton model: code"
 type: software
 license: MIT
 repository-code: "https://github.com/MarcinPlodzien/Two-body-Schroedinger-Newton-entanglement"

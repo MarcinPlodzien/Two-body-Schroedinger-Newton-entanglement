@@ -39,7 +39,7 @@ Function names refer to `sn2b.py` unless another file is given.
 | entropy and Schmidt spectrum versus time | `run_equal_mass.py` | `plot_dynamics.py` |
 | snapshots of a mass-asymmetric collision | `run_mass_scan.py --profile soliton` | `plot_snapshots.py` |
 | participation ratio and entropy versus mass ratio | `run_mass_scan.py`, both profiles | `plot_mass_asymmetry.py` |
-| softening length, pair-coupling control and self-coupling scan (appendix) | `run_equal_mass.py --eps 0.5`, `--gamma 0`, `--kappa <value> --states product` | `plot_checks.py` |
+| softening length, pair-coupling control and self-coupling scan (appendix) | `run_equal_mass.py --eps 0.5`, `--gamma 0`, `--kappa <value> --states product --n 1024 --dt 0.0025` | `plot_checks.py` |
 
 ## Numbers quoted in the text
 

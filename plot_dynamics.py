@@ -43,6 +43,13 @@ import plotstyle
 
 
 def main():
+    """Read one equal-mass file and draw the entropy / Schmidt-spectrum figure.
+
+    The run index is recovered from the stored `profiles` and `states`
+    (b = len(states) * profile + state), so files with a subset of runs
+    also work as long as each state needed for a panel is present.
+    """
+    # --- options and data ---------------------------------------------------------
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("file", help="data file from run_equal_mass.py")
     ap.add_argument("--tmax", type=float, default=None, help="plot up to this time (default: full run)")
@@ -56,6 +63,7 @@ def main():
     run = lambda p, s: len(states) * profiles.index(p) + states.index(s)   # index convention of the driver
     t_end = t[-1] if a.tmax is None else a.tmax
 
+    # --- layout: wide entropy panel on top, 2 x 2 Schmidt panels below ----------
     fig = plt.figure(figsize=(11.5, 10.0))
     gs = fig.add_gridspec(3, 2, height_ratios=[1.25, 1, 1], hspace=0.32, wspace=0.08)
 
@@ -94,6 +102,7 @@ def main():
             ax.set_ylabel(r"$\sqrt{\lambda_k}$")
         else:
             ax.set_yticklabels([])
+    # Legend of the Schmidt modes, below the bottom row.
     mode_handles = [Line2D([], [], color=plotstyle.MODE_COLOR[k], label=rf"$k={k + 1}$") for k in range(3)]
     fig.legend(handles=mode_handles, ncol=3, loc="upper center", bbox_to_anchor=(0.5, 0.065), frameon=False,
                columnspacing=1.4, handlelength=1.8)

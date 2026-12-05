@@ -66,12 +66,21 @@ STATES = ("product", "independent", "correlated", "anticorrelated")
 
 
 def differing_parameters(a, b):
-    """Names of the run parameters in which two time-series tables differ."""
+    """Names of the run parameters in which two time-series tables differ.
+
+    a, b : tables from sn2b_io.timeseries_frame. The parameters are constant
+    within a table, so the first row is compared; a difference larger than
+    1e-12 counts. Returns the names in the order of sn2b_io.PARAMETERS.
+    """
     return [k for k in sn2b_io.PARAMETERS if abs(a[k].iloc[0] - b[k].iloc[0]) > 1e-12]
 
 
 def curve(table, profile, state):
-    """(t, S_vN) of one run, selected by its labels. Exactly one run must match."""
+    """(t, S_vN) of one run, selected by its labels. Exactly one run must match.
+
+    A repeated recorded time means that several runs (e.g. several masses)
+    match the labels; the script then stops. Returns two numpy arrays.
+    """
     run = table[(table["profile"] == profile) & (table["state"] == state)]
     if len(run) == 0 or run["t"].duplicated().any():
         raise SystemExit(f"expected exactly one run with profile {profile}, state {state}")
@@ -79,7 +88,11 @@ def curve(table, profile, state):
 
 
 def largest_difference(t_a, s_a, t_b, s_b):
-    """max |s_a - s_b| on the recorded times common to both runs."""
+    """max |s_a - s_b| on the recorded times common to both runs.
+
+    Times are rounded to 9 decimals before matching, so that grids written
+    by runs with different record spacings can be compared.
+    """
     common, ia, ib = np.intersect1d(np.round(t_a, 9), np.round(t_b, 9), return_indices=True)
     if len(common) == 0:
         raise SystemExit("the two runs share no recorded time")
@@ -87,6 +100,15 @@ def largest_difference(t_a, s_a, t_b, s_b):
 
 
 def main():
+    """Check the input files, draw panels (a)-(d) and, if given, (e).
+
+    Order: verify that the second file differs from the baseline in eps
+    only and the third in gamma only (with gamma = 0); collect the peak
+    entropies of the kappa scan after checking that its files differ only
+    in kappa (and from the baseline only in kappa, n, dt); draw; print the
+    diagnostics listed in the module header.
+    """
+    # --- options and consistency of the three main files --------------------------
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("baseline", help="baseline run")
     ap.add_argument("other_eps", help="run that differs from the baseline in eps only")
@@ -125,6 +147,7 @@ def main():
     if len(scan) and len(set(scan[:, 0])) != len(scan):
         raise SystemExit("the --kappa-scan files contain a value of kappa twice")
 
+    # --- layout: 2 x 2 entropy panels sharing both axes, optional column (e) -----
     plotstyle.apply()
     n_cols = 3 if len(scan) else 2
     fig = plt.figure(figsize=(5.75 * n_cols, 7.6))
@@ -138,6 +161,7 @@ def main():
                 axes[row, col].tick_params(labelleft=False)     # shared entropy axis
             if row == 0:
                 axes[row, col].tick_params(labelbottom=False)   # shared time axis
+    # --- (a)-(d) entropy curves; collect the two printed diagnostics -----------
     max_drift, max_eps_difference = 0.0, 0.0
     for row, profile in enumerate(PROFILES):
         for state in STATES:
@@ -160,6 +184,7 @@ def main():
         axes[1, col].set_xlabel(r"$t$")
     axes[0, 0].set_ylim(bottom=-0.05)
 
+    # Legends: states above the figure, line styles inside the top panels.
     state_handles = [Line2D([], [], color=plotstyle.STATE_COLOR[s], label=plotstyle.STATE_LABEL[s]) for s in STATES]
     fig.legend(handles=state_handles, ncol=4, loc="lower center", bbox_to_anchor=(0.5, 0.94), frameon=False,
                columnspacing=1.4, handlelength=1.8)
@@ -188,6 +213,7 @@ def main():
         ax.set_title("(e) " + plotstyle.STATE_LABEL["product"] + rf", $\gamma={scans[0]['gamma'].iloc[0]:g}$",
                      loc="left", pad=4)
 
+    # --- save and print the diagnostics -------------------------------------------
     os.makedirs("figures", exist_ok=True)
     fig.savefig(f"figures/{a.out}.pdf")
     print(f"saved figures/{a.out}.pdf")

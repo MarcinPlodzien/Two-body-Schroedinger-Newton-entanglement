@@ -58,7 +58,16 @@ def plot_run(psi_snap, t_snap, x, mu1, mu2, path, x_window, p_window):
 
     psi_snap[c][i, j] = Psi(x_i, x_j) at time t_snap[c]; mu1, mu2 enter the
     definition of the relative momentum. Returns min W_rel over the snapshots.
+
+    x        : (n,) stored grid; the Grid is rebuilt with L = n dx.
+    path     : output PDF path.
+    x_window : plot |x1|, |x2|, |r| <= x_window.
+    p_window : plot |p_rel| <= p_window.
+    The Wigner function is evaluated on the full grid and cropped for the
+    plot; the returned minimum is taken over the full (r, p) grid, not over
+    the plotted window.
     """
+    # --- Wigner functions of all snapshots (double precision) ------------------
     dx = x[1] - x[0]
     grid = sn2b.make_grid(len(x), len(x) * dx)
     wigner = sn2b.make_wigner(grid)
@@ -75,6 +84,7 @@ def plot_run(psi_snap, t_snap, x, mu1, mu2, path, x_window, p_window):
     ext_x = plotstyle.pixel_extent(x[sel])
     ext_p = plotstyle.pixel_extent(p_grid[psel])
 
+    # --- one column per snapshot; rows share their axes ------------------------
     nt = len(t_snap)
     fig, axes = plt.subplots(3, nt, figsize=(3.3 * nt, 9.2), sharex="row", sharey="row",
                              gridspec_kw={"hspace": 0.32, "wspace": 0.08})
@@ -108,6 +118,7 @@ def plot_run(psi_snap, t_snap, x, mu1, mu2, path, x_window, p_window):
                          vmin=-w_max, vmax=w_max, aspect="auto", rasterized=True)
         ax.set_xlabel(r"$r=x_1-x_2$")
 
+    # --- labels and colour bars ------------------------------------------------
     axes[0, 0].set_ylabel(r"$x_2$")
     axes[1, 0].set_ylabel(r"$\rho_{1,2}(x)$")
     axes[1, 0].set_ylim(0.0, 1.08 * marg_max)
@@ -123,6 +134,14 @@ def plot_run(psi_snap, t_snap, x, mu1, mu2, path, x_window, p_window):
 
 
 def main():
+    """Load the snapshots of one data file and draw one figure per run.
+
+    The snapshot files are found and checked by sn2b_io.load_snapshots.
+    With --ratios only runs whose mu1/mu2 equals one of the given values
+    (to 1e-9) are drawn. The output name carries the mass ratio for every
+    run of a mass scan and for any run with unequal masses.
+    """
+    # --- options and snapshots ----------------------------------------------------
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("file", help="data file from run_equal_mass.py or run_mass_scan.py")
     ap.add_argument("--x-window", type=float, default=12.0, help="plot |x| and |r| up to this value")
@@ -137,6 +156,8 @@ def main():
     from_mass_scan = os.path.basename(a.file).startswith("mass_scan")
     if a.ratios is not None:                      # keep only the requested mass ratios
         runs = [r for r in runs if any(abs(r["mu1"] / r["mu2"] - q) < 1e-9 for q in a.ratios)]
+        if not runs:
+            raise SystemExit(f"no stored snapshot has a mass ratio in {a.ratios}")
     for run in runs:
         # Runs of a mass scan always carry their mass ratio in the file name,
         # also at ratio 1: a mass scan may use other parameters than the
