@@ -184,16 +184,18 @@ def main():
         axes[1, col].set_xlabel(r"$t$")
     axes[0, 0].set_ylim(bottom=-0.05)
 
-    # Legends: states above the figure, line styles inside the top panels.
+    # Legends: states above the figure, line styles above the top panels (clear of the curves).
     state_handles = [Line2D([], [], color=plotstyle.STATE_COLOR[s], label=plotstyle.STATE_LABEL[s]) for s in STATES]
     fig.legend(handles=state_handles, ncol=4, loc="lower center", bbox_to_anchor=(0.5, 0.94), frameon=False,
                columnspacing=1.4, handlelength=1.8)
     axes[0, 0].legend(handles=[Line2D([], [], color="k", ls="-", label=rf"$\epsilon={eps_values[0]:g}$"),
                                Line2D([], [], color="k", ls="--", label=rf"$\epsilon={eps_values[1]:g}$")],
-                      loc="lower right", frameon=False, ncol=2, columnspacing=1.0)
+                      loc="lower right", bbox_to_anchor=(1.0, 0.98), frameon=False, ncol=2, columnspacing=1.0,
+                      borderaxespad=0.0)
     axes[0, 1].legend(handles=[Line2D([], [], color="k", ls="-", label=rf"$\gamma={gamma_base:g}$"),
                                Line2D([], [], color="k", ls=":", lw=2.4, label=r"$\gamma=0$")],
-                      loc="lower right", frameon=False, ncol=2, columnspacing=1.0)
+                      loc="lower right", bbox_to_anchor=(1.0, 0.98), frameon=False, ncol=2, columnspacing=1.0,
+                      borderaxespad=0.0)
 
     # --- (e) peak entropy of the localized product versus kappa -----------------
     if len(scan):
