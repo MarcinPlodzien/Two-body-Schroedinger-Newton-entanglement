@@ -79,7 +79,7 @@ python plot_dynamics.py  data/equal_mass_<tag>.npz
 python plot_snapshots.py data/equal_mass_<tag>.npz
 python report_numbers.py data/equal_mass_<tag>.npz
 
-python run_mass_scan.py --profile soliton --eps 0.5 --n 1024 --n-ratios 13    # paper settings -> data/mass_scan_soliton_<tag>.npz
+python run_mass_scan.py --profile soliton --eps 0.5 --n 1024 --n-ratios 13 --snapshot-ratios 1 2 3 4    # paper settings -> data/mass_scan_soliton_<tag>.npz
 python run_equal_mass.py --kappa 4 --states product --n 1024 --dt 0.0025    # one point of the self-coupling scan
 ```
 

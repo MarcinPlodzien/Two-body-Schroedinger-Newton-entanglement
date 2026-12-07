@@ -34,12 +34,12 @@ Function names refer to `sn2b.py` unless another file is given.
 
 | figure | data from | drawn by |
 |---|---|---|
-| snapshots of the localized product, Gaussian and stationary profiles | `run_equal_mass.py` | `plot_snapshots.py` |
-| snapshots of the delocalized product, correlated and anticorrelated states | `run_equal_mass.py` | `plot_snapshots.py` |
-| entropy and Schmidt spectrum versus time | `run_equal_mass.py` | `plot_dynamics.py` |
-| snapshots of a mass-asymmetric collision | `run_mass_scan.py --profile soliton` | `plot_snapshots.py` |
-| participation ratio and entropy versus mass ratio | `run_mass_scan.py`, both profiles | `plot_mass_asymmetry.py` |
-| softening length, pair-coupling control and self-coupling scan (appendix) | `run_equal_mass.py --eps 0.5`, `--gamma 0`, `--kappa <value> --states product --n 1024 --dt 0.0025` | `plot_checks.py` |
+| Figs. 1, 2: snapshots of the localized product, Gaussian and stationary profiles | `run_equal_mass.py` | `plot_snapshots.py` |
+| Figs. 3-5: snapshots of the delocalized product, correlated and anticorrelated states | `run_equal_mass.py` | `plot_snapshots.py` |
+| Fig. 6: entropy and Schmidt spectrum versus time | `run_equal_mass.py` | `plot_dynamics.py` |
+| Fig. 7: snapshots of a mass-asymmetric collision (mass ratio 3) | `run_mass_scan.py --profile soliton` | `plot_snapshots.py` |
+| Fig. 8: participation ratio and entropy versus mass ratio | `run_mass_scan.py`, both profiles | `plot_mass_asymmetry.py` |
+| Fig. 9: softening length, pair-coupling control and self-coupling scan (appendix) | `run_equal_mass.py --eps 0.5`, `--gamma 0`, `--kappa <value> --states product --n 1024 --dt 0.0025` | `plot_checks.py` |
 
 ## Numbers quoted in the text
 

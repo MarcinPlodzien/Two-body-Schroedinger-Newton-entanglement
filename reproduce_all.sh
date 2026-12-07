@@ -36,7 +36,7 @@
 #   Steps 1 and 2 use 512 grid points per particle and dt = 0.01. Step 3 uses
 #   1024 points and dt = 0.0025, step 4 uses 1024 points and dt = 0.01;
 #   the checks in steps 3 and 4 use smaller time steps or larger grids.
-#   On a 16-core CPU the whole script takes several hours; steps 3 and 4
+#   On an 8-core (16-thread) CPU the whole script takes many hours; steps 3 and 4
 #   dominate. The steps are independent after step 0 and can be run on
 #   separate machines by copying the corresponding lines.
 #
